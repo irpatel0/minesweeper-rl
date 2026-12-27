@@ -17,6 +17,8 @@ from src.game import DIFFICULTIES
 
 
 MODELS = ROOT / "models"
+FINAL_EPISODES = 10_000
+FINAL_SEED = 200_000
 CHECKPOINTS = {
     "very_easy": MODELS / "Very_Easy" / "VeryEasy-BestModel.zip",
     "easy": MODELS / "Easy" / "Easy-BestModel.zip",
@@ -76,11 +78,17 @@ def evaluate(env, policy, episodes, seed, fps=3):
         "mine_loss_pct": 100 * outcomes["mine"] / episodes,
         "invalid_limit_pct": 100 * outcomes["invalid_limit"] / episodes,
         "mean_reward": total_reward / episodes,
+        "mean_tiles_remaining": remaining / episodes,
         "mean_completion_pct": 100 * (1 - remaining / (episodes * safe_tiles)),
         "mean_steps": steps / episodes,
         "mean_invalid_moves": invalids / episodes,
         "episodes_per_second": episodes / elapsed,
     }
+
+
+def print_results(result):
+    for name, value in result.items():
+        print(f"{name}: {value:.4f}" if isinstance(value, float) else f"{name}: {value}")
 
 
 def main():
@@ -89,13 +97,13 @@ def main():
     parser.add_argument("--policy", choices=["ppo", "random", "random-valid"], default="ppo")
     parser.add_argument("--model", type=Path, help="Override the default trusted PPO checkpoint")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--seed", type=int, default=42, help="First episode seed")
+    parser.add_argument("--seed", type=int, default=FINAL_SEED, help="First episode seed")
     parser.add_argument("--episodes", type=int)
     parser.add_argument("--fps", type=int, default=3, help="Playback speed")
     parser.add_argument("--render", action="store_true", help="Watch the agent play")
     args = parser.parse_args()
     if args.episodes is None:
-        args.episodes = 1 if args.render else 1000
+        args.episodes = 1 if args.render else FINAL_EPISODES
     if args.episodes < 1 or args.fps < 1 or args.seed < 0:
         parser.error("Use positive episodes and fps, and a nonnegative seed")
     if args.model and args.policy != "ppo":
@@ -116,8 +124,7 @@ def main():
         return
     finally:
         env.close()
-    for name, value in result.items():
-        print(f"{name}: {value:.4f}" if isinstance(value, float) else f"{name}: {value}")
+    print_results(result)
 
 
 if __name__ == "__main__":

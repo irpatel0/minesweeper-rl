@@ -2,7 +2,7 @@ import numpy as np
 
 # rows, columns, mines
 DIFFICULTIES = {
-    "testing": (5, 5, 3),
+    "testing": (5, 5, 2),
     "very_easy": (7, 7, 5),
     "easy": (9, 9, 10),
     "intermediate": (16, 16, 40),
