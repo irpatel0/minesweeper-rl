@@ -5,7 +5,7 @@ from collections import deque
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.logger import TensorBoardOutputFormat
 
-from scripts.evaluate import evaluate
+from scripts.evaluate import evaluate, masked_policy
 
 
 class GameMetrics:
@@ -82,7 +82,7 @@ class ValidationCallback(BaseCallback):
         self._validate()
 
     def _validate(self):
-        result = evaluate(self.env, lambda obs: self.model.predict(obs, deterministic=True)[0],
+        result = evaluate(self.env, masked_policy(self.model, self.env),
                           self.episodes, self.seed)
         metrics = {
             "win_rate": result["win_pct"] / 100,

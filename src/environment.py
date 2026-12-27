@@ -13,7 +13,7 @@ class MinesweeperEnv(gym.Env):
         if render_mode not in (None, "human"):
             raise ValueError(f"Unsupported render mode: {render_mode}")
         self.game = Minesweeper(rows, cols, num_mines)
-        self.action_space = spaces.MultiDiscrete([rows, cols])
+        self.action_space = spaces.Discrete(rows * cols)
         self.observation_space = spaces.Box(-1, 8, shape=(rows, cols), dtype=np.int8)
         self.render_mode = render_mode
         self.renderer = None
@@ -36,13 +36,16 @@ class MinesweeperEnv(gym.Env):
         self.render()
         return self.game.player_board.copy(), self.info()
 
+    def action_masks(self):
+        return self.game.player_board.ravel() == -1
+
     def step(self, action):
         if self.reason is not None:
             raise RuntimeError("Reset the environment after termination")
-        row, col = action
         game = self.game
-        if not (0 <= row < game.rows and 0 <= col < game.cols):
+        if not self.action_space.contains(action):
             raise ValueError("Action outside the board")
+        row, col = divmod(int(action), game.cols)
 
         reward = 0.0
 

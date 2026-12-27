@@ -1,4 +1,4 @@
-"""Train PPO or continue a trusted checkpoint. Run from the repository root."""
+"""Train MaskablePPO or continue a trusted discrete MaskablePPO checkpoint."""
 
 import argparse
 import sys
@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 
-from scripts.evaluate import FINAL_EPISODES, FINAL_SEED, evaluate, print_results
+from scripts.evaluate import FINAL_EPISODES, FINAL_SEED, evaluate, masked_policy, print_results
 from src.environment import MinesweeperEnv
 from src.game import DIFFICULTIES
 
@@ -26,7 +26,7 @@ def main():
     parser.add_argument("--validation-seed", type=int, default=100_000)
     parser.add_argument("--final-episodes", type=int, default=FINAL_EPISODES)
     parser.add_argument("--final-seed", type=int, default=FINAL_SEED)
-    parser.add_argument("--resume", type=Path, help="Trusted PPO checkpoint (.zip)")
+    parser.add_argument("--resume", type=Path, help="Trusted MaskablePPO checkpoint (.zip)")
     parser.add_argument("--save-freq", type=int, default=100_000,
                         help="Steps between checkpoints, rounded up to a vector step")
     args = parser.parse_args()
@@ -42,12 +42,12 @@ def main():
     if args.resume and not args.resume.is_file():
         parser.error(f"Checkpoint does not exist: {args.resume}")
 
-    from stable_baselines3 import PPO
-    from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
+    from sb3_contrib import MaskablePPO
+    from stable_baselines3.common.callbacks import CheckpointCallback
     from stable_baselines3.common.env_util import make_vec_env
     from src.callbacks import GameCallback, ValidationCallback
 
-    run = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    run = datetime.now().strftime("maskable_ppo-%Y%m%d-%H%M%S-%f")
     output = ROOT / "models" / "runs" / args.difficulty / run
     logs = ROOT / "logs" / args.difficulty / run
     dimensions = DIFFICULTIES[args.difficulty]
@@ -57,26 +57,26 @@ def main():
         options = dict(env=env, device=args.device, seed=args.seed,
                        tensorboard_log=str(logs), verbose=1)
         if args.resume:
-            model = PPO.load(args.resume, **options)
+            model = MaskablePPO.load(args.resume, **options)
         else:
-            model = PPO("MlpPolicy", **options)
+            model = MaskablePPO("MlpPolicy", **options)
         output.mkdir(parents=True, exist_ok=False)
         checkpoint = CheckpointCallback(
             save_freq=(args.save_freq + args.n_envs - 1) // args.n_envs,
             save_path=str(output),
-            name_prefix="ppo",
+            name_prefix="maskable_ppo",
         )
         validation = ValidationCallback(validation_env, output, args.validation_freq,
                                         args.validation_episodes, args.validation_seed)
         rows, cols, mines = dimensions
         callbacks = [checkpoint, GameCallback(rows * cols - mines), validation]
         model.learn(total_timesteps=args.timesteps, callback=callbacks,
-                    reset_num_timesteps=args.resume is None, tb_log_name="PPO")
+                    reset_num_timesteps=args.resume is None, tb_log_name="MaskablePPO")
         model.save(output / "final.zip")
         print(f"Saved {output / 'final.zip'}")
-        best = PPO.load(output / "best.zip", device=args.device)
+        best = MaskablePPO.load(output / "best.zip", device=args.device)
         print(f"Held-out evaluation of {output / 'best.zip'}")
-        print_results(evaluate(validation_env, lambda obs: best.predict(obs, deterministic=True)[0],
+        print_results(evaluate(validation_env, masked_policy(best, validation_env),
                                args.final_episodes, args.final_seed))
     finally:
         validation_env.close()

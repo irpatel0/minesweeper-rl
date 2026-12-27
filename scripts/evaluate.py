@@ -1,4 +1,4 @@
-"""Evaluate PPO or random baselines on seeded games."""
+"""Evaluate MaskablePPO, legacy coordinate PPO, or random baselines."""
 
 import argparse
 import sys
@@ -26,12 +26,35 @@ CHECKPOINTS = {
 }
 
 
+def masked_policy(model, env):
+    def predict(obs):
+        action, _ = model.predict(obs, deterministic=True, action_masks=env.action_masks())
+        return int(action)
+
+    return predict
+
+
 def make_policy(args, env):
+    if args.policy == "maskable-ppo":
+        from sb3_contrib import MaskablePPO
+
+        model = MaskablePPO.load(args.model, env=env, device=args.device)
+        return masked_policy(model, env)
     if args.policy == "ppo":
         from stable_baselines3 import PPO
 
-        model = PPO.load(args.model, env=env, device=args.device)
-        return lambda obs: model.predict(obs, deterministic=True)[0]
+        # Preserve the original unmasked baseline for comparisons.
+        model = PPO.load(args.model, device=args.device)
+        if model.observation_space != env.observation_space or not np.array_equal(
+            getattr(model.action_space, "nvec", None), env.observation_space.shape
+        ):
+            raise ValueError("Expected a coordinate PPO checkpoint for this board size")
+
+        def legacy_policy(obs):
+            row, col = model.predict(obs, deterministic=True)[0]
+            return int(row * env.game.cols + col)
+
+        return legacy_policy
     if args.policy == "random":
         env.action_space.seed(args.seed)
         return lambda obs: env.action_space.sample()
@@ -39,7 +62,7 @@ def make_policy(args, env):
     rng = np.random.default_rng(args.seed)
 
     def random_valid(obs):
-        return divmod(int(rng.choice(np.flatnonzero(obs == -1))), obs.shape[1])
+        return int(rng.choice(np.flatnonzero(obs == -1)))
 
     return random_valid
 
@@ -94,8 +117,9 @@ def print_results(result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--difficulty", choices=DIFFICULTIES, default="easy")
-    parser.add_argument("--policy", choices=["ppo", "random", "random-valid"], default="ppo")
-    parser.add_argument("--model", type=Path, help="Override the default trusted PPO checkpoint")
+    parser.add_argument("--policy", choices=["maskable-ppo", "ppo", "random", "random-valid"],
+                        default="maskable-ppo", help="Use ppo for legacy coordinate checkpoints")
+    parser.add_argument("--model", type=Path, help="Override the default trusted checkpoint")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--seed", type=int, default=FINAL_SEED, help="First episode seed")
     parser.add_argument("--episodes", type=int)
@@ -106,12 +130,18 @@ def main():
         args.episodes = 1 if args.render else FINAL_EPISODES
     if args.episodes < 1 or args.fps < 1 or args.seed < 0:
         parser.error("Use positive episodes and fps, and a nonnegative seed")
-    if args.model and args.policy != "ppo":
-        parser.error("--model requires --policy ppo")
-    if args.policy == "ppo":
-        args.model = args.model or CHECKPOINTS.get(args.difficulty)
+    if args.policy in ("maskable-ppo", "ppo"):
+        if args.model is None:
+            if args.policy == "ppo":
+                args.model = CHECKPOINTS.get(args.difficulty)
+            else:
+                runs = MODELS / "runs" / args.difficulty
+                args.model = max(runs.glob("maskable_ppo-*/best.zip"), default=None)
         if not args.model or not args.model.is_file():
-            parser.error("No checkpoint found for this difficulty. Supply --model PATH")
+            parser.error("No matching checkpoint. Supply --model PATH or use --policy ppo for legacy models")
+        print(f"Loading {args.model}")
+    elif args.model:
+        parser.error("--model cannot be used with a random policy")
 
     mode = "human" if args.render else None
     env = MinesweeperEnv(*DIFFICULTIES[args.difficulty], render_mode=mode)
