@@ -17,6 +17,8 @@ from src.game import DIFFICULTIES
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--difficulty", choices=DIFFICULTIES, default="very_easy")
+    parser.add_argument("--architecture", choices=["cnn", "mlp"], default="cnn",
+                        help="Spatial CNN (default) or original integer-board MLP")
     parser.add_argument("--timesteps", type=int, default=1_000_000)
     parser.add_argument("--n-envs", type=int, default=16)
     parser.add_argument("--device", default="auto")
@@ -46,32 +48,39 @@ def main():
     from stable_baselines3.common.callbacks import CheckpointCallback
     from stable_baselines3.common.env_util import make_vec_env
     from src.callbacks import GameCallback, ValidationCallback
+    from src.policy import MinesweeperCNN
 
-    run = datetime.now().strftime("maskable_ppo-%Y%m%d-%H%M%S-%f")
+    cnn = args.architecture == "cnn"
+    prefix = "maskable_ppo_cnn" if cnn else "maskable_ppo"
+    run = datetime.now().strftime(f"{prefix}-%Y%m%d-%H%M%S-%f")
     output = ROOT / "models" / "runs" / args.difficulty / run
     logs = ROOT / "logs" / args.difficulty / run
     dimensions = DIFFICULTIES[args.difficulty]
-    validation_env = MinesweeperEnv(*dimensions)
-    env = make_vec_env(lambda: MinesweeperEnv(*dimensions), n_envs=args.n_envs, seed=args.seed)
+    def make_env():
+        return MinesweeperEnv(*dimensions, two_channel=cnn)
+
+    validation_env = make_env()
+    env = make_vec_env(make_env, n_envs=args.n_envs, seed=args.seed)
     try:
         options = dict(env=env, device=args.device, seed=args.seed,
                        tensorboard_log=str(logs), verbose=1)
         if args.resume:
             model = MaskablePPO.load(args.resume, **options)
         else:
-            model = MaskablePPO("MlpPolicy", **options)
+            model = MaskablePPO(MinesweeperCNN if cnn else "MlpPolicy", **options)
         output.mkdir(parents=True, exist_ok=False)
         checkpoint = CheckpointCallback(
             save_freq=(args.save_freq + args.n_envs - 1) // args.n_envs,
             save_path=str(output),
-            name_prefix="maskable_ppo",
+            name_prefix=prefix,
         )
         validation = ValidationCallback(validation_env, output, args.validation_freq,
                                         args.validation_episodes, args.validation_seed)
         rows, cols, mines = dimensions
         callbacks = [checkpoint, GameCallback(rows * cols - mines), validation]
         model.learn(total_timesteps=args.timesteps, callback=callbacks,
-                    reset_num_timesteps=args.resume is None, tb_log_name="MaskablePPO")
+                    reset_num_timesteps=args.resume is None,
+                    tb_log_name="MaskablePPO_CNN" if cnn else "MaskablePPO")
         model.save(output / "final.zip")
         print(f"Saved {output / 'final.zip'}")
         best = MaskablePPO.load(output / "best.zip", device=args.device)
