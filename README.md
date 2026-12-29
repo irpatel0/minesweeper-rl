@@ -1,6 +1,6 @@
 # Reinforcement Learning for Minesweeper
 
-This project implements a Proximal Policy Optimization (PPO) agents to play Minesweeper. I implemented a custom Gymnasium environment and trained three agents on each of five difficulties using Stable-Baselines3 and SB3-Contrib.
+This project implements Proximal Policy Optimization (PPO) agents to play Minesweeper. I developed a custom Gymnasium environment and trained three agents on each of five difficulties using Stable-Baselines3 and SB3-Contrib.
 
 On Very Easy difficulty, the baseline PPO agent won 1.77% of games. After changing the action space and masking revealed tiles, the agent won **42.50% of games** over 10,000 evaluation episodes.
 
